@@ -6890,6 +6890,10 @@ public final class Settings {
         @Readable
         public static final String MULTI_AUDIO_FOCUS_ENABLED = "multi_audio_focus_enabled";
 
+        /** @hide */
+        @Readable
+        public static final String BT_WIRED_COPLAY_ENABLED = "bt_wired_coplay_enabled";
+
         /**
          * The information of locale preference. This records user's preference to avoid
          * unsynchronized and existing locale preference in
