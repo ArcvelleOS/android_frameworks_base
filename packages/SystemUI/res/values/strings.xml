@@ -5097,4 +5097,12 @@
     <string name="hotspot_data_limit_notification_title">Hotspot data limit reached</string>
     <string name="hotspot_data_limit_notification_text_off">Your data limit was reached. Hotspot has been turned off.</string>
     <string name="hotspot_data_limit_notification_text">Your data limit was reached.</string>
+    <!-- App picker -->
+    <string name="app_picker_dialog_title">Select an app</string>
+    <string name="active_edge_app_select_title">Select app</string>
+    <string name="active_edge_activity_select_title">Select activity</string>
+    <!-- Title of the expanded Quick Settings connectivity folder [CHAR LIMIT=30] -->
+    <string name="quick_settings_connectivity_folder_title">Connectivity</string>
+    <string name="media_output_dialog_bluetooth_sharing">Sharing audio · SBC</string>
+    <string name="media_output_dialog_bluetooth_sharing_connecting">Connecting audio devices…</string>
 </resources>
