@@ -20,6 +20,7 @@ import com.android.systemui.dagger.SysUISingleton
 import com.android.systemui.dagger.qualifiers.Application
 import com.android.systemui.deviceentry.domain.interactor.DeviceEntryInteractor
 import com.android.systemui.plugins.ActivityStarter
+import com.android.systemui.scene.shared.flag.SceneContainerFlag
 import com.android.systemui.volume.panel.data.repository.VolumePanelGlobalStateRepository
 import com.android.systemui.volume.panel.shared.model.VolumePanelGlobalState
 import javax.inject.Inject
@@ -64,7 +65,11 @@ constructor(
     }
 
     fun setVisible(isVisible: Boolean) {
-        if (isVisible && !deviceEntryInteractor.isDeviceEntered.value) {
+        if (
+            isVisible &&
+                SceneContainerFlag.isEnabled &&
+                !deviceEntryInteractor.isDeviceEntered.value
+        ) {
             return
         }
         repository.updateVolumePanelState { it.copy(isVisible = isVisible) }
