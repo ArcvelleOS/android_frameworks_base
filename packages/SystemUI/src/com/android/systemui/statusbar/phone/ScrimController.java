@@ -244,6 +244,7 @@ public class ScrimController implements ViewTreeObserver.OnPreDrawListener, Dump
 
     private final GradientColors mColors;
     private boolean mNeedsDrawableColorUpdate;
+    private boolean mAllowScrimColorsSwitch = true; // allowed initially to not miss onThemeChanged
 
     private float mAdditionalScrimBehindAlphaKeyguard = 0f;
     // Combined scrim behind keyguard alpha of default scrim + additional scrim
@@ -703,6 +704,8 @@ public class ScrimController implements ViewTreeObserver.OnPreDrawListener, Dump
         // Showing/hiding the keyguard means that scrim colors have to be switched, not necessary
         // to do the same when you're just showing the brightness mirror.
         mNeedsDrawableColorUpdate = state != ScrimState.BRIGHTNESS_MIRROR;
+
+        mAllowScrimColorsSwitch = oldState != ScrimState.BRIGHTNESS_MIRROR && mNeedsDrawableColorUpdate;
 
         // The device might sleep if it's entering AOD, we need to make sure that
         // the animation plays properly until the last frame.
@@ -1612,7 +1615,7 @@ public class ScrimController implements ViewTreeObserver.OnPreDrawListener, Dump
         final boolean wantsAlphaUpdate = alpha != currentAlpha;
         final boolean wantsTintUpdate = scrim.getTint() != getCurrentScrimTint(scrim);
 
-        if (wantsAlphaUpdate || wantsTintUpdate) {
+        if (mAllowScrimColorsSwitch && (wantsAlphaUpdate || wantsTintUpdate)) {
             if (mAnimateChange) {
                 startScrimAnimation(scrim, currentAlpha);
             } else {
