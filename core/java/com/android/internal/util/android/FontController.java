@@ -182,6 +182,14 @@ public class FontController {
             return null;
         }
 
+        // Don't remap dedicated clock font families (e.g. google-sans-flex-clock,
+        // google-sans-clock); otherwise matching "google" in OVERRIDE_FONTS
+        // substitutes the body font and breaks variable clock axes such as ROND.
+        if (fontToOverride.endsWith("-clock")) {
+            logger("Clock font requested, skipping override: " + fontToOverride);
+            return null;
+        }
+
         boolean override = OVERRIDE_FONTS.stream().anyMatch(fontToOverride::contains)
             || (isSysPkg && SYS_OVERRIDE_FONTS.stream().anyMatch(fontToOverride::contains));
         if (!override) {
