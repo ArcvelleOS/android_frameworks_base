@@ -269,7 +269,7 @@ fun DefaultEditTileGrid(
                 onClick = snapshotViewModel::undo,
                 colors =
                     IconButtonDefaults.iconButtonColors(
-                        containerColor = LocalAndroidColorScheme.current.surfaceEffect1,
+                        containerColor = CustomColorScheme.current.qsTileColor,
                         contentColor = MaterialTheme.colorScheme.onSurface,
                     ),
             ) {
@@ -1414,7 +1414,7 @@ private object EditModeTileDefaults {
     @Composable
     fun editTileColors(): TileColors =
         TileColors(
-            background = LocalAndroidColorScheme.current.surfaceEffect1,
+            background = CustomColorScheme.current.qsTileColor,
             iconBackground = LocalAndroidColorScheme.current.surfaceEffect2,
             label = MaterialTheme.colorScheme.onSurface,
             secondaryLabel = MaterialTheme.colorScheme.onSurface,
