@@ -28,4 +28,7 @@
     <!-- Content description for the smartspace paging arrows [CHAR LIMIT=NONE] -->
     <string name="accessibility_smartspace_previous_page">Previous page</string>
     <string name="accessibility_smartspace_next_page">Next page</string>
+    <string name="smartspace_local_flashlight_on">Flashlight is on</string>
+    <string name="smartspace_local_flashlight_tap_off">Tap to turn off</string>
+    <string name="smartspace_local_next_alarm">Upcoming alarm</string>
 </resources>

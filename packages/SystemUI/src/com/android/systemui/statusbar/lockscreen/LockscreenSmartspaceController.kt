@@ -145,6 +145,11 @@ constructor(
     private var managedUserHandle: UserHandle? = null
     private var mSplitShadeEnabled = false
     private var storedMediaTarget: SmartspaceTarget? = null
+    private var sessionTargets: List<SmartspaceTarget> = emptyList()
+    private val localSource =
+        LocalLockscreenSmartspaceSource(context, handler, userTracker, systemClock) {
+            handler.post { dispatchTargets() }
+        }
     var mediaTarget: SmartspaceTarget? = null
         private set
 
@@ -205,55 +210,67 @@ constructor(
     private val sessionListener =
         SmartspaceSession.OnTargetsAvailableListener { targets ->
             execution.assertIsMainThread()
+            sessionTargets = targets.toList()
+            dispatchTargets()
+        }
 
-            // The weather data plugin takes unfiltered targets and performs the filtering
-            // internally.
-            weatherPlugin?.onTargetsAvailable(targets)
+    private fun dispatchTargets() {
+        execution.assertIsMainThread()
+        val hasSessionWeather =
+            sessionTargets.any { it.featureType == SmartspaceTarget.FEATURE_WEATHER }
+        val localTargets = localSource.buildTargets(includeWeather = isWeatherEnabled && !hasSessionWeather)
+        val mergedTargets =
+            if (localTargets.isEmpty()) sessionTargets else localTargets + sessionTargets
 
-            val now = Instant.ofEpochMilli(systemClock.currentTimeMillis())
-            val weatherTarget =
-                targets.find { t ->
-                    t.featureType == SmartspaceTarget.FEATURE_WEATHER &&
-                        now.isAfter(Instant.ofEpochMilli(t.creationTimeMillis)) &&
-                        now.isBefore(Instant.ofEpochMilli(t.expiryTimeMillis))
-                }
-            if (weatherTarget != null) {
-                val clickIntent = weatherTarget.headerAction?.intent
-                val weatherData =
-                    weatherTarget.baseAction?.extras?.let { extras ->
-                        WeatherData.fromBundle(extras) { _ ->
-                            if (!falsingManager.isFalseTap(FalsingManager.LOW_PENALTY)) {
-                                activityStarter.startActivity(
-                                    clickIntent,
-                                    true, /* dismissShade */
-                                    null,
-                                    false,
-                                )
-                            }
+        // The weather data plugin takes unfiltered targets and performs the filtering
+        // internally.
+        weatherPlugin?.onTargetsAvailable(mergedTargets)
+
+        val now = Instant.ofEpochMilli(systemClock.currentTimeMillis())
+        val weatherTarget =
+            mergedTargets.find { t ->
+                t.featureType == SmartspaceTarget.FEATURE_WEATHER &&
+                    now.isAfter(Instant.ofEpochMilli(t.creationTimeMillis)) &&
+                    now.isBefore(Instant.ofEpochMilli(t.expiryTimeMillis))
+            }
+        if (weatherTarget != null) {
+            val clickIntent = weatherTarget.headerAction?.intent
+            val weatherData =
+                weatherTarget.baseAction?.extras?.let { extras ->
+                    WeatherData.fromBundle(extras) { _ ->
+                        if (!falsingManager.isFalseTap(FalsingManager.LOW_PENALTY)) {
+                            activityStarter.startActivity(
+                                clickIntent,
+                                true, /* dismissShade */
+                                null,
+                                false,
+                            )
                         }
                     }
-
-                if (weatherData != null) {
-                    keyguardUpdateMonitor.sendWeatherData(weatherData)
                 }
+
+            if (weatherData != null) {
+                keyguardUpdateMonitor.sendWeatherData(weatherData)
             }
-
-            val filteredTargets = targets.filter(::filterSmartspaceTarget)
-
-            synchronized(recentSmartspaceData) {
-                recentSmartspaceData.offerLast(filteredTargets)
-                if (recentSmartspaceData.size > MAX_RECENT_SMARTSPACE_DATA_FOR_DUMP) {
-                    recentSmartspaceData.pollFirst()
-                }
-            }
-
-            plugin?.onTargetsAvailable(filteredTargets)
         }
+
+        val filteredTargets = mergedTargets.filter(::filterSmartspaceTarget)
+
+        synchronized(recentSmartspaceData) {
+            recentSmartspaceData.offerLast(filteredTargets)
+            if (recentSmartspaceData.size > MAX_RECENT_SMARTSPACE_DATA_FOR_DUMP) {
+                recentSmartspaceData.pollFirst()
+            }
+        }
+
+        plugin?.onTargetsAvailable(filteredTargets)
+    }
 
     private val userTrackerCallback =
         object : UserTracker.Callback {
             override fun onUserChanged(newUser: Int, userContext: Context) {
                 execution.assertIsMainThread()
+                localSource.onUserChanged()
                 reloadSmartspace()
             }
         }
@@ -262,7 +279,7 @@ constructor(
         object : ContentObserver(handler) {
             override fun onChange(selfChange: Boolean, uri: Uri?) {
                 execution.assertIsMainThread()
-                if (session == null) {
+                if (session == null && !isEnabled) {
                     return
                 }
                 reloadSmartspace()
@@ -416,6 +433,10 @@ constructor(
         plugin.setIntentStarter(
             object : BcSmartspaceDataPlugin.IntentStarter {
                 override fun startIntent(view: View, intent: Intent, showOnLockscreen: Boolean) {
+                    if (intent.action == LocalLockscreenSmartspaceSource.ACTION_DISABLE_FLASHLIGHT) {
+                        localSource.turnOffFlashlight()
+                        return
+                    }
                     if (showOnLockscreen) {
                         activityStarter.startActivity(
                             intent,
@@ -470,7 +491,6 @@ constructor(
             userSmartspaceManager =
                 userTracker.userContext.getSystemService(SmartspaceManager::class.java)
         }
-        if (userSmartspaceManager == null) return
         if (datePlugin == null && weatherPlugin == null && plugin == null) return
         if (session != null || (smartspaceViews.isEmpty() && dataListeners.isEmpty())) {
             return
@@ -485,14 +505,20 @@ constructor(
             return
         }
 
+        localSource.start()
         val newSession =
-            userSmartspaceManager?.createSmartspaceSession(
-                SmartspaceConfig.Builder(
-                        userTracker.userContext,
-                        BcSmartspaceDataPlugin.UI_SURFACE_LOCK_SCREEN_AOD,
-                    )
-                    .build()
-            )
+            try {
+                userSmartspaceManager?.createSmartspaceSession(
+                    SmartspaceConfig.Builder(
+                            userTracker.userContext,
+                            BcSmartspaceDataPlugin.UI_SURFACE_LOCK_SCREEN_AOD,
+                        )
+                        .build()
+                )
+            } catch (e: RuntimeException) {
+                Log.w(TAG, "Smartspace service unavailable; using local lockscreen targets", e)
+                null
+            }
         Log.d(
             TAG,
             "Starting smartspace session for " + BcSmartspaceDataPlugin.UI_SURFACE_LOCK_SCREEN_AOD,
@@ -516,6 +542,12 @@ constructor(
         )
         secureSettings.registerContentObserverForUserAsync(
             secureSettings.getUriFor(MEDIA_CONTROLS_LOCK_SCREEN),
+            true,
+            settingsObserver,
+            UserHandle.USER_ALL,
+        )
+        secureSettings.registerContentObserverForUserAsync(
+            secureSettings.getUriFor(LOCK_SCREEN_WEATHER_ENABLED),
             true,
             settingsObserver,
             UserHandle.USER_ALL,
@@ -562,6 +594,8 @@ constructor(
 
         execution.assertIsMainThread()
 
+        localSource.stop()
+        sessionTargets = emptyList()
         if (session == null) {
             return
         }
@@ -630,7 +664,9 @@ constructor(
             return false
         }
         if (!showNotifications) {
-            return t.featureType == SmartspaceTarget.FEATURE_WEATHER
+            return t.featureType == SmartspaceTarget.FEATURE_WEATHER ||
+                (t.featureType == SmartspaceTarget.FEATURE_FLASHLIGHT &&
+                    t.userHandle == userTracker.userHandle)
         }
         return when (t.userHandle) {
             userTracker.userHandle -> {
@@ -715,6 +751,7 @@ constructor(
         // Update the media target in case media controls setting changes.
         updateMediaTarget()
         session?.requestSmartspaceUpdate()
+        dispatchTargets()
     }
 
     private fun getWorkProfileUser(): UserHandle? {
