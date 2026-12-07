@@ -28,9 +28,11 @@ import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.content.pm.PackageManager
+import android.content.res.Resources
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.drawable.BitmapDrawable
+import android.graphics.drawable.ColorDrawable
 import android.graphics.drawable.Drawable
 import android.graphics.drawable.Icon
 import android.hardware.camera2.CameraCharacteristics
@@ -351,9 +353,11 @@ internal class LocalLockscreenSmartspaceSource(
                 widgetHost = host
                 widgetId = id
                 widgetBound = true
+                // createView registers the listener and fetches the current RemoteViews.
+                // Start listening only after that so the first update has a listener.
+                widgetHostView = host.createView(userCtx, id, providerInfo) as? WeatherWidgetHostView
                 host.startListening()
                 widgetListening = true
-                widgetHostView = host.createView(userCtx, id, providerInfo) as? WeatherWidgetHostView
             } else {
                 if (id > -1) host.deleteAppWidgetId(id)
             }
@@ -404,6 +408,14 @@ internal class LocalLockscreenSmartspaceSource(
         context: Context?,
         private var onUpdate: ((String?, Bitmap?) -> Unit)?,
     ) : AppWidgetHostView(context) {
+        private val providerResources: Resources? by lazy {
+            try {
+                context?.createPackageContext(QSB_PACKAGE, 0)?.resources
+            } catch (_: Throwable) {
+                null
+            }
+        }
+
         fun clearListener() {
             onUpdate = null
         }
@@ -412,8 +424,19 @@ internal class LocalLockscreenSmartspaceSource(
             super.updateAppWidget(remoteViews)
             val leaves = ArrayList<View>()
             collectLeaves(this, leaves)
-            val tempTv =
-                leaves.filterIsInstance<TextView>().firstOrNull {
+
+            // GSA reuses assistant_single_line for every At a Glance card. The weather
+            // container is hidden when the current card is not weather, even though its
+            // children can still hold the previous text.
+            val weatherContent = findProviderView<View>("assistant_title_weather_content")
+            if (weatherContent != null && weatherContent.visibility != View.VISIBLE) {
+                onUpdate?.invoke(null, null)
+                return
+            }
+
+            val weatherText = findProviderView<TextView>("assistant_title_weather_text")
+            val tempTv = weatherText?.takeIf { !it.text.isNullOrEmpty() }
+                ?: leaves.filterIsInstance<TextView>().firstOrNull {
                     val t = it.text?.toString()
                     !t.isNullOrEmpty() && (t.contains("°") || t.contains("℃") || t.contains("℉"))
                 }
@@ -421,17 +444,94 @@ internal class LocalLockscreenSmartspaceSource(
                 onUpdate?.invoke(null, null)
                 return
             }
+
             val text = tempTv.text.toString().trim()
-            val images = leaves.filterIsInstance<ImageView>().filter { it.drawable != null }
-            val iconIv =
-                images.firstOrNull { iv ->
-                    val name = try { resources.getResourceEntryName(iv.id) } catch (_: Exception) { "" }
-                    name.contains("weather", true) ||
-                        name.contains("icon", true) ||
-                        name.contains("temp", true)
-                } ?: images.firstOrNull()
-            val bmp = iconIv?.drawable?.let(::drawableToBitmap)
+            val weatherIcon = findProviderView<ImageView>("assistant_title_weather_icon")?.drawable
+            val bmp = (weatherIcon?.takeUnless { it is ColorDrawable }
+                ?: pickWeatherIconDrawable(leaves, tempTv))?.let(::drawableToBitmap)
             onUpdate?.invoke(text, bmp)
+        }
+
+        private fun <T : View> findProviderView(name: String): T? {
+            val resources = providerResources ?: return null
+            val id = resources.getIdentifier(name, "id", QSB_PACKAGE)
+            if (id == 0) return null
+            return findViewById(id)
+        }
+
+        private data class IconCandidate(
+            val view: View,
+            val drawable: Drawable,
+            val name: String,
+            val compound: Boolean,
+        )
+
+        /**
+         * Picks the current condition icon from the Google Smartspace widget. GSA has shipped
+         * the icon both as an ImageView drawable and as a compound drawable on the temperature
+         * TextView, so look at both instead of assuming the first image is the weather icon.
+         */
+        private fun pickWeatherIconDrawable(leaves: List<View>, temperature: TextView?): Drawable? {
+            // The temperature line owns the condition icon on most GSA versions.
+            temperature?.let { tv ->
+                val compounds = tv.compoundDrawablesRelative + tv.compoundDrawables
+                compounds.firstOrNull { it != null && it !is ColorDrawable }?.let { return it }
+            }
+
+            val candidates = ArrayList<IconCandidate>()
+            fun add(view: View, drawable: Drawable?, compound: Boolean) {
+                if (drawable == null || drawable is ColorDrawable) return
+                candidates += IconCandidate(view, drawable, iconName(view), compound)
+            }
+
+            for (leaf in leaves) {
+                when (leaf) {
+                    is TextView -> {
+                        leaf.compoundDrawablesRelative.forEach { add(leaf, it, true) }
+                        leaf.compoundDrawables.forEach { add(leaf, it, true) }
+                    }
+                    is ImageView -> add(leaf, leaf.drawable, false)
+                }
+            }
+            if (candidates.isEmpty()) return null
+
+            fun score(candidate: IconCandidate): Int {
+                val name = candidate.name.lowercase()
+                val description = candidate.view.contentDescription?.toString()?.lowercase().orEmpty()
+                val drawable = candidate.drawable
+                var score = 0
+                if (name.contains("weather") || name.contains("condition") ||
+                        name.contains("forecast")) score += 120
+                if (name.contains("temp")) score += 80
+                if (name.contains("icon")) score += 30
+                if (description.isNotEmpty()) score += 70
+                if (description.contains("sun") || description.contains("cloud") ||
+                        description.contains("rain") || description.contains("snow") ||
+                        description.contains("storm") || description.contains("clear") ||
+                        description.contains("fog") || description.contains("wind") ||
+                        description.contains("hail") || description.contains("weather")) score += 60
+                if (drawable is BitmapDrawable) score += 40
+                if (candidate.compound) score += 20
+                if (candidate.view === temperature) score += 30
+                if (name.contains("logo") || name.contains("brand") ||
+                        name.contains("background")) score -= 200
+                val width = drawable.intrinsicWidth
+                val height = drawable.intrinsicHeight
+                if (width > 0 && height > 0) {
+                    if (width <= 96 && height <= 96) score += 25
+                    val ratio = width.toFloat() / height.toFloat()
+                    if (ratio in 0.6f..1.6f) score += 20
+                }
+                return score
+            }
+
+            return candidates.maxByOrNull { score(it) }?.drawable
+        }
+
+        private fun iconName(view: View): String = try {
+            if (view.id == View.NO_ID) "" else providerResources?.getResourceEntryName(view.id) ?: ""
+        } catch (_: Exception) {
+            ""
         }
 
         private fun collectLeaves(group: ViewGroup, out: MutableList<View>) {
@@ -442,16 +542,21 @@ internal class LocalLockscreenSmartspaceSource(
         }
 
         private fun drawableToBitmap(drawable: Drawable): Bitmap? {
-            if (drawable is BitmapDrawable && drawable.bitmap != null) {
-                return drawable.bitmap
+            if (drawable is BitmapDrawable) {
+                val bitmap = drawable.bitmap
+                if (bitmap != null && !bitmap.isRecycled) return bitmap
             }
             val w = drawable.intrinsicWidth.takeIf { it > 0 } ?: 64
             val h = drawable.intrinsicHeight.takeIf { it > 0 } ?: 64
-            val bitmap = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
-            val canvas = Canvas(bitmap)
-            drawable.setBounds(0, 0, canvas.width, canvas.height)
-            drawable.draw(canvas)
-            return bitmap
+            return try {
+                val bitmap = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+                val canvas = Canvas(bitmap)
+                drawable.setBounds(0, 0, canvas.width, canvas.height)
+                drawable.draw(canvas)
+                bitmap
+            } catch (_: RuntimeException) {
+                null
+            }
         }
     }
 
