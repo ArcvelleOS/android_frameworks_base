@@ -104,6 +104,7 @@ public class ScreenInternalAudioRecorder {
                 .addMatchingUsage(AudioAttributes.USAGE_MEDIA)
                 .addMatchingUsage(AudioAttributes.USAGE_UNKNOWN)
                 .addMatchingUsage(AudioAttributes.USAGE_GAME)
+                .allowPrivilegedPlaybackCapture(mConfig.privileged)
                 .build();
 
         mAudioRecord = new AudioRecord.Builder()

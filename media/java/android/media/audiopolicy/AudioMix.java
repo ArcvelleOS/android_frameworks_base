@@ -677,9 +677,15 @@ public class AudioMix implements Parcelable {
             }
 
             if (mRule.allowPrivilegedMediaPlaybackCapture()) {
-                String error = AudioMix.canBeUsedForPrivilegedMediaCapture(mFormat);
-                if (error != null) {
-                    throw new IllegalArgumentException(error);
+                android.app.Application app = android.app.ActivityThread.currentApplication();
+                boolean hasCaptureAudioOutput = app != null
+                        && app.checkSelfPermission(android.Manifest.permission.CAPTURE_AUDIO_OUTPUT)
+                                == android.content.pm.PackageManager.PERMISSION_GRANTED;
+                if (!hasCaptureAudioOutput) {
+                    String error = AudioMix.canBeUsedForPrivilegedMediaCapture(mFormat);
+                    if (error != null) {
+                        throw new IllegalArgumentException(error);
+                    }
                 }
             }
 

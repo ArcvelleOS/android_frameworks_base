@@ -238,6 +238,17 @@ public final class AudioPlaybackCaptureConfiguration {
         }
 
         /**
+         * Allows capturing playback audio from apps that have opted out via
+         * {@link AudioAttributes#ALLOW_CAPTURE_BY_SYSTEM}.
+         *
+         * @hide
+         */
+        public @NonNull Builder allowPrivilegedPlaybackCapture(boolean allow) {
+            mAudioMixingRuleBuilder.allowPrivilegedPlaybackCapture(allow);
+            return this;
+        }
+
+        /**
          * Builds the configuration instance.
          *
          * @throws UnsupportedOperationException if the parameters set are incompatible.

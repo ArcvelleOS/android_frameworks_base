@@ -15422,12 +15422,14 @@ public class AudioService extends IAudioService.Stub
         for (AudioMix mix : policyConfig.getMixes()) {
             // If mix is requesting privileged capture
             if (mix.getRule().allowPrivilegedMediaPlaybackCapture()) {
-                // then its format must be low quality enough
-                String privilegedMediaCaptureError =
-                        mix.canBeUsedForPrivilegedMediaCapture(mix.getFormat());
-                if (privilegedMediaCaptureError != null) {
-                    Log.e(TAG, privilegedMediaCaptureError);
-                    return false;
+                // Enforce low-quality capture restriction unless caller holds CAPTURE_AUDIO_OUTPUT
+                if (!callerHasPermission(CAPTURE_AUDIO_OUTPUT)) {
+                    String privilegedMediaCaptureError =
+                            mix.canBeUsedForPrivilegedMediaCapture(mix.getFormat());
+                    if (privilegedMediaCaptureError != null) {
+                        Log.e(TAG, privilegedMediaCaptureError);
+                        return false;
+                    }
                 }
                 // and it must have CAPTURE_MEDIA_OUTPUT or CAPTURE_AUDIO_OUTPUT permission
                 requireCaptureAudioOrMediaOutputPerm |= true;
