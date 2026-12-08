@@ -23,6 +23,7 @@ import android.graphics.text.PositionedGlyphs
 import android.text.Layout
 import android.text.TextPaint
 import android.text.TextShaper
+import android.util.Log
 import android.util.MathUtils.lerp
 import androidx.core.graphics.withSave
 import com.android.internal.graphics.ColorUtils
@@ -157,7 +158,13 @@ class TextInterpolator(
      * used for interpolation.
      */
     fun onTargetPaintModified() {
-        updatePositionsAndFonts(shapeText(layout, targetPaint), updateBase = false)
+        try {
+            updatePositionsAndFonts(shapeText(layout, targetPaint), updateBase = false)
+        } catch (ex: IllegalArgumentException) {
+            recoverFromReshapedText(preferTarget = true, cause = ex)
+        } catch (ex: IllegalStateException) {
+            recoverFromReshapedText(preferTarget = true, cause = ex)
+        }
         listener?.onPaintModified(targetPaint)
     }
 
@@ -168,7 +175,13 @@ class TextInterpolator(
      * used for interpolation.
      */
     fun onBasePaintModified() {
-        updatePositionsAndFonts(shapeText(layout, basePaint), updateBase = true)
+        try {
+            updatePositionsAndFonts(shapeText(layout, basePaint), updateBase = true)
+        } catch (ex: IllegalArgumentException) {
+            recoverFromReshapedText(preferTarget = false, cause = ex)
+        } catch (ex: IllegalStateException) {
+            recoverFromReshapedText(preferTarget = false, cause = ex)
+        }
         listener?.onPaintModified(basePaint)
     }
 
@@ -286,8 +299,42 @@ class TextInterpolator(
         }
     }
 
+    private fun recoverFromReshapedText(preferTarget: Boolean, cause: RuntimeException) {
+        Log.w(TAG, "Reshaping text after layout/glyph mismatch", cause)
+        try {
+            shapeTextPair(layout)
+        } catch (ex: IllegalArgumentException) {
+            syncAndShapeSinglePaint(preferTarget, ex)
+        } catch (ex: IllegalStateException) {
+            syncAndShapeSinglePaint(preferTarget, ex)
+        }
+    }
+
+    private fun syncAndShapeSinglePaint(preferTarget: Boolean, cause: RuntimeException) {
+        Log.w(TAG, "Synchronizing paints after uninterpolatable glyph shaping", cause)
+        val activePaint =
+            if (preferTarget) {
+                basePaint.set(targetPaint)
+                targetPaint
+            } else {
+                targetPaint.set(basePaint)
+                basePaint
+            }
+        shapeTextFromSingle(layout, activePaint)
+    }
+
     // Shape text with current paint parameters.
     private fun shapeText(layout: Layout) {
+        try {
+            shapeTextPair(layout)
+        } catch (ex: IllegalArgumentException) {
+            syncAndShapeSinglePaint(preferTarget = true, cause = ex)
+        } catch (ex: IllegalStateException) {
+            syncAndShapeSinglePaint(preferTarget = true, cause = ex)
+        }
+    }
+
+    private fun shapeTextPair(layout: Layout) {
         val baseLayout = shapeText(layout, basePaint)
         val targetLayout = shapeText(layout, targetPaint)
 
@@ -563,7 +610,62 @@ class TextInterpolator(
         listener?.onTotalAdjustmentComputed(paint, glyphs.advance, xAdjustment)
     }
 
+    private fun shapeTextFromSingle(layout: Layout, paint: TextPaint) {
+        val result = shapeText(layout, paint)
+        var maxRunLength = 0
+        lines =
+            result.lines.map { shapingLine ->
+                val offset = shapingLine.runs.lastOrNull()?.glyphs?.offsetX ?: 0f
+                val runs =
+                    shapingLine.runs.map { shapingRun ->
+                        val glyphCount = shapingRun.glyphs.glyphCount()
+                        val glyphIds = IntArray(glyphCount) { shapingRun.glyphs.getGlyphId(it) }
+                        val baseX = FloatArray(glyphCount)
+                        val baseY = FloatArray(glyphCount)
+                        populateGlyphPositions(
+                            paint,
+                            result.layout,
+                            shapingRun.glyphs,
+                            shapingRun.text,
+                            baseX,
+                            baseY,
+                        )
+                        val fontRuns = buildList {
+                            if (glyphCount != 0) {
+                                var start = 0
+                                var currentFont = shapingRun.glyphs.getFont(start)
+                                for (i in 1 until glyphCount) {
+                                    val nextFont = shapingRun.glyphs.getFont(i)
+                                    if (currentFont !== nextFont) {
+                                        add(FontRun(start, i, currentFont, currentFont))
+                                        maxRunLength = max(maxRunLength, i - start)
+                                        currentFont = nextFont
+                                        start = i
+                                    }
+                                }
+                                add(FontRun(start, glyphCount, currentFont, currentFont))
+                                maxRunLength = max(maxRunLength, glyphCount - start)
+                            }
+                        }
+                        Run(
+                            glyphIds,
+                            baseX,
+                            baseY,
+                            baseX.copyOf(),
+                            baseY.copyOf(),
+                            fontRuns,
+                        )
+                    }
+                Line(offset, offset, runs)
+            }
+        if (tmpPositionArray.size < maxRunLength * 2) {
+            tmpPositionArray = FloatArray(maxRunLength * 2)
+        }
+    }
+
     companion object {
+        private const val TAG = "TextInterpolator"
+
         private fun Layout.getLineDrawOrigin(lineNo: Int): Float {
             return if (getParagraphDirection(lineNo) == Layout.DIR_LEFT_TO_RIGHT) {
                 getLineLeft(lineNo)
